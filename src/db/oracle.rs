@@ -122,6 +122,7 @@ impl OracleDatabase {
         let mut stmt = conn
             .statement(query)
             .fetch_array_size(self.config.fetch_size as u32)
+            .lob_locator()
             .build()?;
 
         let rows = stmt.query(&[])?;
