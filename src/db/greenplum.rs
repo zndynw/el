@@ -296,7 +296,6 @@ impl ImportSession for GreenplumExternalSession {
             write_row(file, &formatter, row, &format, &delimiter)?;
         }
 
-        self.rows_inserted += rows.len() as u64;
         Ok(rows.len())
     }
 
@@ -316,7 +315,8 @@ impl ImportSession for GreenplumExternalSession {
                 self.selected_source_columns.join(", "),
                 self.temp_table
             );
-            self.conn.execute(&insert_sql, &[])?;
+            // The external table can reject rows already written to the staging file.
+            self.rows_inserted = self.conn.execute(&insert_sql, &[])?;
 
             if let Some(err_table) = &self.error_log_table {
                 self.rows_failed =

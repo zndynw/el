@@ -477,6 +477,20 @@ el import -c import.toml --log-file logs/import.log --log-tag gp-risk -v
 - `RUST_LOG` 仍然可以覆盖日志级别过滤
 - 调试日志中的 `log.file` 如果显示编译机路径，这是编译时记录的源码路径，不是运行机实际访问的文件路径
 
+### 执行摘要
+
+导入和导出完成后分别记录 `import_summary` 和 `export_summary`，可用以下公共字段统一采集。
+
+| 字段 | 含义 |
+| --- | --- |
+| `status` | 无失败行时为 `success`，有失败或跳过的行时为 `partial` |
+| `target` | 导入的目标表（含已配置的 schema）或导出的输出文件 |
+| `rows_succeeded` | 成功写入的行数 |
+| `rows_failed` | 导入时读取、解析或入库失败的行数，导出时因写入错误跳过的行数 |
+| `duration_ms` | 执行耗时，四舍五入到毫秒 |
+
+原有字段仍保留，包括导入的 `table`、`rows_inserted` 和导出的 `output`、`rows_exported`、`rows_skipped`。遇错中止时仍记录错误，不生成完成摘要。
+
 ## Greenplum 使用说明
 
 ### 1. 启动 gpfdist

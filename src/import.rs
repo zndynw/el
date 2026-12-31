@@ -1,5 +1,6 @@
 use crate::config::{CompressionType, ErrorStrategy, ImportConfig, TransactionMode};
-use crate::db::Database;
+use crate::db::{Database, ImportStats};
+use crate::logging::ExecutionSummary;
 use crate::value::DbValue;
 use anyhow::{Context, Result, anyhow};
 use csv::{Reader, StringRecord};
@@ -40,14 +41,7 @@ impl Importer {
                 method = "direct_import",
                 "import_method_selected"
             );
-            tracing::info!(
-                status = if stats.rows_failed > 0 { "partial" } else { "success" },
-                table = %self.config.qualified_target_table(),
-                rows_inserted = stats.rows_inserted,
-                rows_failed = stats.rows_failed,
-                duration_ms = stats.duration.as_millis() as u64,
-                "import_summary"
-            );
+            print_import_summary(&self.config.qualified_target_table(), &stats, 0, None);
             return Ok(());
         }
 
@@ -241,7 +235,6 @@ impl Importer {
                 duration_ms = batch_start.elapsed().as_millis() as u64,
                 "batch_inserted"
             );
-            row_count += batch.len() as u64;
         }
 
         if self.config.transaction_mode == TransactionMode::All {
@@ -257,7 +250,7 @@ impl Importer {
             );
         }
 
-        let _stats = session.finish()?;
+        let mut stats = session.finish()?;
 
         if let Some(sql) = self.config.post_sql.clone() {
             tracing::debug!(phase = "post_sql", "db_reconnect_start");
@@ -275,23 +268,9 @@ impl Importer {
             );
         }
 
-        let total_duration = import_start.elapsed();
-        let speed = if total_duration.as_secs_f64() > 0.0 {
-            row_count as f64 / total_duration.as_secs_f64()
-        } else {
-            0.0
-        };
-
-        tracing::info!(
-            status = if error_count > 0 { "partial" } else { "success" },
-            table = %self.config.qualified_target_table(),
-            rows_inserted = row_count,
-            rows_failed = error_count,
-            batch_count = batch_count,
-            duration_ms = total_duration.as_millis() as u64,
-            speed_rows_per_sec = speed as u64,
-            "import_summary"
-        );
+        // Include file preparation and post-SQL in the elapsed time, as before.
+        stats.duration = import_start.elapsed();
+        print_import_summary(&qualified_table, &stats, error_count, Some(batch_count));
 
         Ok(())
     }
@@ -412,6 +391,33 @@ impl Importer {
         }
         Ok(values)
     }
+}
+
+pub(crate) fn print_import_summary(
+    table: &str,
+    stats: &ImportStats,
+    input_errors: u64,
+    batch_count: Option<u64>,
+) {
+    let summary = ExecutionSummary {
+        target: table,
+        rows_succeeded: stats.rows_inserted,
+        // Invalid input rows never reached the database session.
+        rows_failed: stats.rows_failed + input_errors,
+        duration_secs: stats.duration.as_secs_f64(),
+    };
+    tracing::info!(
+        status = summary.status(),
+        target = summary.target,
+        rows_succeeded = summary.rows_succeeded,
+        rows_failed = summary.rows_failed,
+        duration_ms = summary.duration_ms(),
+        table = %summary.target,
+        rows_inserted = summary.rows_succeeded,
+        batch_count = batch_count,
+        speed_rows_per_sec = summary.rows_per_sec().unwrap_or_default() as u64,
+        "import_summary"
+    );
 }
 
 fn resolve_column_projection(

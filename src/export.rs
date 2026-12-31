@@ -1,5 +1,6 @@
 use crate::config::{CompressionType, ExportConfig, ExportFormat};
 use crate::db::{Database, QuerySink};
+use crate::logging::ExecutionSummary;
 use crate::value::{DbValue, ValueFormatter};
 use anyhow::{Context, Result};
 use csv::WriterBuilder;
@@ -315,11 +316,11 @@ pub struct ExportStats {
 
 impl ExportStats {
     pub fn print_summary(&self) {
-        let duration_ms = (self.duration_secs * 1000.0).round() as u64;
-        let rows_per_sec = if self.duration_secs > 0.0 {
-            Some(self.rows_exported as f64 / self.duration_secs)
-        } else {
-            None
+        let summary = ExecutionSummary {
+            target: &self.output_file,
+            rows_succeeded: self.rows_exported,
+            rows_failed: self.rows_skipped,
+            duration_secs: self.duration_secs,
         };
         let throughput_mb_per_sec = if self.rows_exported > 0 && self.duration_secs > 0.0 {
             Some((self.file_size_bytes as f64 / 1024.0 / 1024.0) / self.duration_secs)
@@ -328,16 +329,19 @@ impl ExportStats {
         };
 
         info!(
-            status = "success",
-            output = %self.output_file,
-            rows_exported = self.rows_exported,
-            rows_skipped = self.rows_skipped,
-            duration_ms = duration_ms,
+            status = summary.status(),
+            target = summary.target,
+            rows_succeeded = summary.rows_succeeded,
+            rows_failed = summary.rows_failed,
+            duration_ms = summary.duration_ms(),
+            output = %summary.target,
+            rows_exported = summary.rows_succeeded,
+            rows_skipped = summary.rows_failed,
             file_size_bytes = self.file_size_bytes,
             db_read_time_ms = (self.db_read_time_secs * 1000.0).round() as u64,
             io_write_time_ms = (self.io_write_time_secs * 1000.0).round() as u64,
             avg_row_size_bytes = self.avg_row_size_bytes,
-            speed_rows_per_sec = rows_per_sec,
+            speed_rows_per_sec = summary.rows_per_sec(),
             throughput_mb_per_sec = throughput_mb_per_sec,
             "export_summary"
         );
